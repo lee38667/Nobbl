@@ -1,0 +1,48 @@
+[
+ {
+  "file": "assets/windhoek-269058-1920.jpg",
+  "media": "image",
+  "ref": "openverse:0c19d2f0-9ba4-4705-96d1-6e60c2533d7d",
+  "title": "Windhoek-269058 1920",
+  "creator": "elvirahattingh1",
+  "creatorUrl": null,
+  "date": null,
+  "license": "CC0",
+  "licenseCode": "cc0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/deed.en/",
+  "creditRequired": false,
+  "page": "https://commons.wikimedia.org/w/index.php?curid=87955024",
+  "via": "Wikimedia Commons",
+  "image": "https://upload.wikimedia.org/wikipedia/commons/4/4e/Windhoek-269058_1920.jpg",
+  "width": 1920,
+  "height": 1079,
+  "bytes": 643449,
+  "credit": "\"Windhoek-269058 1920\" by elvirahattingh1, CC0, via Wikimedia Commons",
+  "notes": [],
+  "saved": "2026-12-13T18:19:21.889Z"
+ },
+ {
+  "file": "assets/windhoek-skyline.jpg",
+  "media": "image",
+  "ref": "openverse:4511a92b-4cc8-4302-9861-3c03b3a084d3",
+  "title": "Windhoek-Skyline",
+  "creator": "Bries",
+  "creatorUrl": "https://commons.wikimedia.org/wiki/User:Bries",
+  "date": null,
+  "license": "CC BY-SA 2.5",
+  "licenseCode": "by-sa",
+  "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.5/",
+  "creditRequired": true,
+  "page": "https://commons.wikimedia.org/w/index.php?curid=254537",
+  "via": "Wikimedia Commons",
+  "image": "https://upload.wikimedia.org/wikipedia/commons/a/a1/Windhoek-Skyline.jpg",
+  "width": 1840,
+  "height": 1232,
+  "bytes": 1577233,
+  "credit": "\"Windhoek-Skyline\" by Bries, CC BY-SA 2.5, via Wikimedia Commons",
+  "notes": [
+   "Share-alike: an altered version (recoloured, combined with other pictures) must be shared under the same licence."
+  ],
+  "saved": "2026-12-13T18:19:27.416Z"
+ }
+]

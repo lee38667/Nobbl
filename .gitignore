@@ -1,0 +1,7 @@
+_src/
+.taste-skill/
+.claude/
+data/
+node_modules/
+*.db
+*.db-*

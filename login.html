@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Sign in · Nobbl owners</title>
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="crm/crm.css">
+</head>
+<body>
+<main class="login">
+ <section class="login-art" aria-hidden="true">
+  <span class="mark"><svg viewBox="0 0 120 80"><path d="M0 0h30v14H16v52h14v14H0z" fill="currentColor"/><path d="M120 0H90v14h14v52H90v14h30z" fill="currentColor"/><path d="M38 0h22l24 80H62z" fill="#E65332"/></svg>nobbl</span>
+  <svg class="big-mark" viewBox="0 0 120 80"><path d="M0 0h30v14H16v52h14v14H0z" fill="currentColor"/><path d="M120 0H90v14h14v52H90v14h30z" fill="currentColor"/><path d="M38 0h22l24 80H62z" fill="#E65332"/></svg>
+  <p>Quote requests, client projects, deliverables and payments for the three partners.</p>
+ </section>
+ <section class="login-main">
+  <div class="login-card">
+   <h1>Sign in</h1>
+   <p class="sub">For Nobbl's owners only.</p>
+   <form class="form" id="login" novalidate>
+    <label class="f">Email
+     <input class="i" type="email" name="email" autocomplete="username" required autofocus maxlength="200">
+    </label>
+    <label class="f">Password
+     <span class="pw"><input class="i" type="password" name="password" autocomplete="current-password" required maxlength="200"><button type="button" id="show" aria-pressed="false">Show</button></span>
+    </label>
+    <p class="err" id="err" role="alert" hidden></p>
+    <button class="btn primary" type="submit">Sign in</button>
+   </form>
+   <p class="login-note" id="note">Forgotten your password? Another owner can reset it on the server with <b>npm run create-user</b>. <a href="/">Back to the website</a></p>
+  </div>
+ </section>
+</main>
+<script src="crm/login.js" defer></script>
+</body>
+</html>

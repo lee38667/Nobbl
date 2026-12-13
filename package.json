@@ -1,0 +1,13 @@
+{
+  "name": "nobbl",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nobbl website, owners' login and CRM",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server/server.mjs",
+    "create-user": "node server/create-user.mjs",
+    "seed:demo": "node server/seed-demo.mjs"
+  }
+}
