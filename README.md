@@ -27,6 +27,16 @@ NOBBL_DB=data/demo.db npm start
 
 The demo owner emails and password are at the top of `server/seed-demo.mjs`. They exist only in the demo database.
 
+## Invoices
+
+1. Fill in **Business and banking** in the CRM once: business details, bank, account holder, account number, branch code, SWIFT (optional) and days to pay. Invoices can't be sent until the banking details are in.
+2. On a project, **Create invoice** and tick the unpaid payments to bill. You get a draft numbered `NBL-INV-YYYY-NNN`.
+3. Edit the dates, lines and note while it's a draft. The preview beside it is the invoice as the client will see it, with a **How to pay** block holding your bank details and the invoice number as the payment reference.
+4. **Print or save PDF** (one A4 page), attach it to **Email client**, then **Mark as sent**. Sending locks the invoice with the client and banking details of that moment, so a later bank change never alters an invoice already sent.
+5. **Mark as paid** when the money arrives: the payments it billed are marked received on the project. A sent invoice can be voided but not deleted, so every number stays accounted for.
+
+Every change to the banking details is written to the activity log with the owner who made it.
+
 ## Owner accounts
 
 There is no sign-up page. Owners are added, and passwords reset, on the server:

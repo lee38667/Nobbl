@@ -63,7 +63,10 @@
     [/^\/projects(?:\/(\w[\w-]*))?$/, projects, "projects"],
     [/^\/clients\/(\d+)$/, client, "clients"],
     [/^\/clients$/, clients, "clients"],
-    [/^\/account$/, account, "account"]
+    [/^\/account$/, account, "account"],
+    [/^\/invoices\/(\d+)$/, invoice, "invoices"],
+    [/^\/invoices(?:\/(\w+))?$/, invoices, "invoices"],
+    [/^\/settings$/, settings, "settings"]
   ];
   let renderId = 0;
   async function route() {
@@ -81,6 +84,165 @@
 
   async function refreshCount() {
     try { const { leads } = await api("/leads"); const n = leads.filter(l => l.status === "new").length; $("#nav-new").textContent = n || ""; $("#nav-new").title = n ? `${n} new` : ""; } catch {}
+    try { const { invoices } = await api("/invoices"); const n = invoices.filter(i => i.overdue).length; $("#nav-over").textContent = n || ""; $("#nav-over").title = n ? `${n} overdue` : ""; } catch {}
+  }
+
+  // ---------- invoices ----------
+  const INV_LABEL = { draft: "Draft", sent: "Sent", paid: "Paid", void: "Void" };
+  const invPill = i => i.overdue ? `<span class="pill lost">Overdue</span>` : pill("inv-" + i.status, INV_LABEL[i.status]);
+  const ITABS = [["open", "Awaiting payment"], ["overdue", "Overdue"], ["draft", "Drafts"], ["paid", "Paid"], ["void", "Void"], ["all", "All"]];
+  const inItab = (i, k) => k === "all" ? true : k === "open" ? i.status === "sent" : k === "overdue" ? i.overdue : i.status === k;
+
+  async function invoices([tab = "open"]) {
+    const { invoices: all } = await api("/invoices");
+    if (!ITABS.some(t => t[0] === tab)) tab = "open";
+    const rows = all.filter(i => inItab(i, tab));
+    const open = all.filter(i => i.status === "sent"), over = open.filter(i => i.overdue);
+    view.innerHTML = `
+    <div class="title-row"><div><h1>Invoices</h1><p class="sub">${open.length ? `<b>${N(open.reduce((s, i) => s + i.total, 0))}</b> invoiced and not yet paid, on ${plural(open.length, "invoice")}.${over.length ? ` <b>${over.length} overdue</b>, ${N(over.reduce((s, i) => s + i.total, 0))}.` : " None overdue."}` : "No invoices are waiting for payment."}</p></div>
+     <div class="actions"><button class="btn primary" data-act="new-invoice">New invoice</button></div></div>
+    <nav class="tabs" aria-label="Invoice status">${ITABS.map(([k, l]) => `<a href="#/invoices/${k}" aria-current="${k === tab}">${l}<span>${all.filter(i => inItab(i, k)).length}</span></a>`).join("")}</nav>
+    ${rows.length ? `<table class="t resp"><thead><tr><th>Invoice</th><th>Project</th><th class="r">Issued</th><th class="r">Due</th><th class="r">Amount</th><th>Status</th></tr></thead><tbody>
+     ${rows.map(i => `<tr data-href="#/invoices/${i.id}"><td class="two"><a class="row-link" href="#/invoices/${i.id}">${esc(i.number)}</a><small>${esc(i.client || "—")}</small></td>
+      <td class="hide-s">${esc(i.project || "—")}</td><td class="r hide-s">${dayFmt(i.issuedOn)}</td>
+      <td class="r hide-s"${i.overdue ? ` style="color:var(--negative)"` : ""}>${dayFmt(i.dueOn)}</td>
+      <td class="r num key">${N(i.total)}</td><td class="st">${invPill(i)}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="empty">${tab === "open" ? "Nothing is waiting for payment." : tab === "draft" ? "No drafts. Start one from a project's payments, or with New invoice." : "No invoices here."}</p>`}`;
+  }
+
+  function bankBlock(b, ref) {
+    const row = (k, v) => v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : "";
+    return `<dl class="bank">${row("Bank", b.bankName)}${row("Account holder", b.accountHolder)}${row("Account number", b.accountNumber)}${row("Branch code", b.branchCode)}${row("Account type", b.accountType)}${row("SWIFT", b.swift)}${ref ? row("Reference", ref) : ""}</dl>`;
+  }
+
+  function invoiceDoc(i) {
+    const b = i.issuer, t = i.billTo;
+    return `<article class="doc" aria-label="Invoice ${esc(i.number)}">
+     <header class="doc-h">
+      <div class="doc-mark"><svg aria-hidden="true"><use href="#mk"/></svg><span>${esc(/^nobbl$/i.test(b.businessName) ? "nobbl" : b.businessName)}</span></div>
+      <div class="doc-title"><h2>Invoice</h2><p class="num">${esc(i.number)}</p>${i.status === "paid" ? `<p class="doc-paid">Paid${i.paidAt ? " " + (when(i.paidAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })) : ""}</p>` : i.status === "void" ? `<p class="doc-void">Void. Not payable.</p>` : ""}</div>
+     </header>
+     <div class="doc-parties">
+      <div><h3>From</h3><p><b>${esc(b.businessName)}</b>${b.address ? "<br>" + esc(b.address).replace(/\n/g, "<br>") : ""}${b.phone ? "<br>" + esc(b.phone) : ""}${b.email ? "<br>" + esc(b.email) : ""}${b.website ? "<br>" + esc(b.website) : ""}${b.regNumber ? "<br>Reg. no. " + esc(b.regNumber) : ""}</p></div>
+      <div><h3>Bill to</h3><p><b>${esc(t.name || "—")}</b>${t.contact ? "<br>Attn: " + esc(t.contact) : ""}${t.town ? "<br>" + esc(t.town) : ""}${t.email ? "<br>" + esc(t.email) : ""}${t.phone ? "<br>" + esc(t.phone) : ""}</p></div>
+      <dl class="doc-dates"><div><dt>Invoice date</dt><dd>${dayFmt(i.issuedOn)}</dd></div><div><dt>Due date</dt><dd>${dayFmt(i.dueOn)}</dd></div>${i.project ? `<div><dt>Project</dt><dd>${esc(i.project)}</dd></div>` : ""}</dl>
+     </div>
+     <table class="doc-lines"><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Unit price</th><th class="r">Amount</th></tr></thead>
+      <tbody>${i.lines.map(l => `<tr><td>${esc(l.description)}</td><td class="r num">${+l.qty}</td><td class="r num">${N(l.unit)}</td><td class="r num">${N(l.amount)}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No lines yet.</td></tr>`}</tbody>
+      <tfoot><tr><td colspan="3">Total due</td><td class="r num">${N(i.total)}</td></tr></tfoot></table>
+     ${b.footerNote ? `<p class="doc-note">${esc(b.footerNote)}</p>` : ""}
+     <section class="doc-pay"><h3>How to pay</h3>
+      ${i.bankComplete ? `<p>Pay by EFT${i.dueOn ? ` by ${dayFmt(i.dueOn)}` : ""}. Use <b>${esc(i.number)}</b> as the payment reference so we can match it.</p>${bankBlock(b, i.number)}`
+        : `<p class="warn">Banking details are missing. Add them in <a href="#/settings">Business and banking</a> before sending this invoice.</p>`}
+     </section>
+     ${i.notes ? `<p class="doc-notes">${esc(i.notes).replace(/\n/g, "<br>")}</p>` : ""}
+     <footer class="doc-f">Thank you for your business. Noble by principle. Secure by design.</footer>
+    </article>`;
+  }
+
+  async function invoice([id]) {
+    const { invoice: i } = await api("/invoices/" + id);
+    const draft = i.status === "draft";
+    const email = i.billTo.email;
+    const mail = email ? `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(`Invoice ${i.number} from ${i.issuer.businessName}`)}&body=${encodeURIComponent(
+      `Hello ${i.billTo.contact || i.billTo.name},\n\nPlease find invoice ${i.number} attached for ${N(i.total)}${i.dueOn ? `, due on ${dayFmt(i.dueOn)}` : ""}.\n\n` +
+      (i.bankComplete ? `You can pay by EFT to:\nBank: ${i.issuer.bankName}\nAccount holder: ${i.issuer.accountHolder}\nAccount number: ${i.issuer.accountNumber}\nBranch code: ${i.issuer.branchCode}\n${i.issuer.swift ? `SWIFT: ${i.issuer.swift}\n` : ""}Reference: ${i.number}\n\n` : "") +
+      `Thank you,\n${me.name}\n${i.issuer.businessName}`)}` : "";
+    const actions = {
+      draft: `<button class="btn text danger" data-act="del-invoice" data-id="${i.id}" data-name="${esc(i.number)}">Delete draft</button>
+        <button class="btn primary" data-act="inv-status" data-to="sent" data-id="${i.id}"${i.bankComplete && i.total > 0 ? "" : ` disabled title="${i.bankComplete ? "Add an amount first" : "Add your banking details first"}"`}>Mark as sent</button>`,
+      sent: `<button class="btn text danger" data-act="inv-void" data-id="${i.id}" data-name="${esc(i.number)}">Void</button>
+        <button class="btn primary" data-act="inv-status" data-to="paid" data-id="${i.id}">Mark as paid</button>`,
+      paid: `<button class="btn" data-act="inv-status" data-to="sent" data-id="${i.id}">Mark as not paid</button>`,
+      void: ""
+    }[i.status];
+    view.innerHTML = `
+    <div class="title-row no-print"><div>
+      <div class="crumb"><a href="#/invoices">Invoices</a><span class="muted">/</span><h1>${esc(i.number)}</h1>${invPill(i)}</div>
+      <p class="sub">${esc(i.billTo.name)} · ${N(i.total)}${i.dueOn ? ` · due ${dayFmt(i.dueOn)}` : ""}${i.projectId ? ` · <a href="#/projects/${i.projectId}">${esc(i.project)}</a>` : ""}</p></div>
+     <div class="actions">${email ? `<a class="btn" href="${mail}">Email client</a>` : ""}<button class="btn" data-act="print">Print or save PDF</button>${actions}</div></div>
+    <div class="inv-wrap${draft ? " editing" : ""}">
+     ${draft ? `<section class="card inv-edit no-print">
+       <div class="card-h"><h2>Edit draft</h2><span class="stamp" data-stamp></span></div>
+       ${i.bankComplete ? "" : `<p class="warn" style="margin-bottom:14px">Add your banking details in <a href="#/settings">Business and banking</a> before this can be sent.</p>`}
+       <div class="form">
+        <div class="two"><label class="f">Invoice date<input class="i" type="date" data-inv="issuedOn" value="${esc(i.issuedOn)}"></label>
+         <label class="f">Due date<input class="i" type="date" data-inv="dueOn" value="${esc(i.dueOn)}"></label></div>
+        <div><p class="f-l">Lines</p>
+         <div id="lines">${i.lines.map(l => lineRow(l)).join("")}</div>
+         <div class="add-row"><button class="btn sm" data-act="add-line" type="button">Add line</button></div></div>
+        <label class="f">Note on the invoice<textarea class="i" data-inv="notes" maxlength="2000" placeholder="Thank you for choosing Nobbl.">${esc(i.notes)}</textarea></label>
+       </div>
+       <p class="muted" style="margin-top:14px;font-size:13px">Once sent, the invoice is locked with today's client and banking details. To change it after that, void it and draft a new one.</p>
+      </section>` : ""}
+     <div class="doc-frame">${invoiceDoc(i)}</div>
+    </div>`;
+    view.dataset.invoice = i.id;
+  }
+  const lineRow = l => `<div class="line" data-pid="${l.paymentId || ""}">
+    <input class="i" data-line="description" value="${esc(l.description)}" aria-label="Description" maxlength="300">
+    <label class="line-q">Qty <input class="i num" type="number" min="0.01" step="any" data-line="qty" value="${+l.qty}"></label>
+    <label class="line-q">N$ <input class="i num" type="number" min="0" step="0.01" data-line="unit" value="${l.unit}" aria-label="Unit price in N$"></label>
+    <button class="x" type="button" data-act="del-line" aria-label="Remove line">×</button></div>`;
+  const collectLines = () => $$("#lines .line").map(r => ({
+    description: $("[data-line=description]", r).value.trim() || "Item",
+    qty: +$("[data-line=qty]", r).value || 1, unit: +$("[data-line=unit]", r).value || 0, paymentId: +r.dataset.pid || null }));
+  async function saveLines() {
+    await api("/invoices/" + view.dataset.invoice, { method: "PATCH", body: { lines: collectLines() } });
+    stamp(); route();
+  }
+
+  async function newInvoice(projectId) {
+    const { projects: ps } = await api("/projects");
+    const open = ps.filter(p => p.status !== "Closed");
+    if (!open.length) return toast("Start a project first: invoices are made from a project's payments.");
+    openDialog(`<h2>New invoice</h2>
+      <label class="f">Project<select class="i" name="projectId" required>${open.map(p => `<option value="${p.id}"${+projectId === p.id ? " selected" : ""}>${esc(p.name)} · ${esc(p.client)}</option>`).join("")}</select></label>
+      <fieldset class="pick"><legend>Payments to bill</legend><div id="pick-pays"><p class="muted">Loading…</p></div></fieldset>`,
+      async v => {
+        const ids = $$("#pick-pays input:checked", dlg).map(x => +x.value);
+        const r = await api("/invoices", { method: "POST", body: { projectId: +v.projectId, paymentIds: ids } });
+        location.hash = "#/invoices/" + r.id; toast("Draft invoice created");
+      });
+    const sel = $("[name=projectId]", dlg);
+    const load = async () => {
+      const { project: p } = await api("/projects/" + sel.value);
+      const pays = p.payments.filter(x => !x.receivedAt);
+      $("#pick-pays", dlg).innerHTML = pays.length ? pays.map(x => `<label class="pick-row${x.invoice ? " off" : ""}"><input type="checkbox" class="cb" value="${x.id}"${x.invoice ? " disabled" : " checked"}>
+        <span>${esc(x.label)}${x.invoice ? `<small>Already on ${esc(x.invoice.number)}</small>` : x.due ? `<small>${esc(x.due)}</small>` : ""}</span><b class="num">${N(x.amount)}</b></label>`).join("")
+        : `<p class="muted">Nothing unpaid is scheduled on this project. You'll get a blank invoice to fill in.</p>`;
+    };
+    sel.addEventListener("change", load); load();
+  }
+
+  // ---------- business and banking ----------
+  async function settings() {
+    const { business: b, bankComplete, bankChanged } = await api("/settings/business");
+    const f = (k, label, attrs = "") => `<label class="f">${label}<input class="i" name="${k}" value="${esc(b[k])}" ${attrs}></label>`;
+    view.innerHTML = `
+    <div class="title-row"><div><h1>Business and banking</h1><p class="sub">${bankComplete ? "These details print on every invoice. Sent invoices keep the details they were sent with." : "<b>Add your banking details</b> so clients know where to pay. Invoices can't be sent until they're in."}</p></div></div>
+    <div class="settings">
+     <div class="set-row"><div><h2>Your business</h2><p>Shown in the From block of each invoice.</p></div>
+      <form class="panel" data-form="biz">
+       ${f("businessName", "Business name", 'required maxlength="120"')}
+       <label class="f">Address<textarea class="i" name="address" maxlength="300">${esc(b.address)}</textarea></label>
+       <div class="form"><div class="two">${f("phone", "Phone", 'maxlength="40" type="tel"')}${f("email", "Email", 'maxlength="200" type="email"')}</div>
+       <div class="two">${f("website", "Website", 'maxlength="200"')}${f("regNumber", "Registration number (optional)", 'maxlength="60"')}</div></div>
+       <p class="err" hidden></p><div><button class="btn primary" type="submit">Save business details</button></div>
+      </form></div>
+     <div class="set-row"><div><h2>Banking details</h2><p>Where clients pay by EFT. Every change is recorded in the activity log with the owner who made it.</p>
+       ${bankChanged ? `<p class="muted" style="margin-top:10px">Last changed by ${esc(bankChanged.who || "the server")} ${agoL(bankChanged.at)}.</p>` : ""}
+       <div class="bank-preview"><p class="f-l">On the invoice</p>${bankComplete ? bankBlock(b, "NBL-INV-…") : `<p class="muted">Nothing to show yet.</p>`}</div></div>
+      <form class="panel" data-form="biz">
+       <div class="form"><div class="two">${f("bankName", "Bank", 'maxlength="80" placeholder="e.g. Bank Windhoek"')}${f("accountType", "Account type", 'maxlength="40" placeholder="Cheque"')}</div></div>
+       ${f("accountHolder", "Account holder", 'maxlength="120" autocomplete="off"')}
+       <div class="form"><div class="two">${f("accountNumber", "Account number", 'maxlength="30" inputmode="numeric" autocomplete="off"')}${f("branchCode", "Branch code", 'maxlength="12" inputmode="numeric" autocomplete="off"')}</div>
+       <div class="two">${f("swift", "SWIFT code (from abroad)", 'maxlength="11" autocomplete="off"')}${f("paymentTerms", "Days to pay", 'maxlength="3" inputmode="numeric"')}</div></div>
+       <p class="err" hidden></p><div><button class="btn primary" type="submit">Save banking details</button></div>
+      </form></div>
+     <div class="set-row"><div><h2>Invoice footer</h2><p>One line under the total.</p></div>
+      <form class="panel" data-form="biz">${f("footerNote", "Footer note", 'maxlength="400"')}<p class="err" hidden></p><div><button class="btn primary" type="submit">Save footer</button></div></form></div>
+    </div>`;
   }
 
   // ---------- overview ----------
@@ -124,6 +286,11 @@
        ${o.leads.length ? `<ul class="rows">${o.leads.slice(0, 5).map(l => `<li><a class="grow" href="#/leads/all/${l.id}"><b>${esc(l.business || l.name)}</b><span>${esc(l.name)}${l.package ? " · " + esc(l.package) : ""}</span></a><span class="end">${pill(l.status, leadLabel(l.status))}</span></li>`).join("")}</ul>
          <div class="view-all"><a class="btn sm" href="#/leads">View all ${o.leads.length}</a></div>`
        : `<p class="empty" style="margin:10px 0 4px">No requests yet. They arrive here from the website's quote form.</p>`}
+      </div></section>
+      <section><h2 class="sec-h">Invoices awaiting payment</h2><div class="card">
+       ${o.invoicesOpen.length ? `<ul class="rows">${o.invoicesOpen.slice(0, 4).map(i => `<li><a class="grow" href="#/invoices/${i.id}"><b>${esc(i.billTo.name)}</b><span>${esc(i.number)}</span></a><span class="end"><b class="num" style="color:var(--text);font-weight:500">${N(i.total)}</b><br>${i.overdue ? `<span style="color:var(--negative)">Overdue since ${dayFmt(i.dueOn)}</span>` : `Due ${dayFmt(i.dueOn)}`}</span></li>`).join("")}</ul>
+         <div class="view-all"><a class="btn sm" href="#/invoices">View all invoices</a></div>`
+       : `<p class="empty" style="margin:10px 0 4px">No sent invoices are waiting. Create one from a project's payments.</p>`}
       </div></section>
       <section><h2 class="sec-h">Hosting renewals, next 60 days</h2><div class="card">
        ${o.renewals.length ? `<ul class="rows">${o.renewals.map(r => { const d = daysTo(r.renewsOn); return `<li><a class="grow" href="#/projects/${r.id}"><b>${esc(r.client)}</b><span>${esc(r.name)}</span></a><span class="end">${dayFmt(r.renewsOn)}<br>${d < 0 ? `<span style="color:var(--negative)">${-d} days late</span>` : `in ${plural(d, "day")}`}</span></li>`; }).join("")}</ul>`
@@ -246,15 +413,16 @@
     <div class="pd">
      <div class="col">
       <section class="card">
-       <div class="card-h"><h2>Payments</h2><span class="stamp" data-stamp></span></div>
+       <div class="card-h"><h2>Payments</h2><span class="actions"><span class="stamp" data-stamp></span>${p.payments.some(x => !x.receivedAt && !x.invoice) ? `<button class="btn sm" data-act="new-invoice" data-project="${p.id}">Create invoice</button>` : ""}</span></div>
        ${p.payments.length ? `<div class="pay-h"><span></span><span>What for</span><span class="due-h">When</span><span class="r">Amount</span><span></span></div>
        ${p.payments.map(x => `<div class="pay"><input type="checkbox" class="cb" data-pay="received" data-id="${x.id}"${x.receivedAt ? " checked" : ""} aria-label="Received">
-         <span><input class="i" data-pay="label" data-id="${x.id}" value="${esc(x.label)}" aria-label="What for" maxlength="160">${x.receivedAt ? `<span class="when">Received ${agoL(x.receivedAt)}</span>` : ""}</span>
+         <span><input class="i" data-pay="label" data-id="${x.id}" value="${esc(x.label)}" aria-label="What for" maxlength="160">${x.receivedAt ? `<span class="when">Received ${agoL(x.receivedAt)}</span>` : ""}${x.invoice ? `<a class="when inv-link" href="#/invoices/${x.invoice.id}">On ${esc(x.invoice.number)}</a>` : ""}</span>
          <input class="i due-i" data-pay="due" data-id="${x.id}" value="${esc(x.due)}" placeholder="When" aria-label="When" maxlength="60">
          <input class="i amt-i" type="number" min="0" step="0.01" data-pay="amount" data-id="${x.id}" value="${x.amount}" aria-label="Amount in N$">
          <button class="x" data-act="del-pay" data-id="${x.id}" aria-label="Remove ${esc(x.label)}">×</button></div>`).join("")}
        <div class="pay-sum"><span></span><span>Scheduled</span><span class="due-h"></span><span class="r">${N(listed)}</span><span></span></div>` : `<p class="empty">No payments scheduled yet.</p>`}
        ${p.payments.length && Math.round(listed * 100) !== Math.round(p.total * 100) ? `<p class="warn" style="margin-top:12px">The payments add up to ${N(listed)}, but the contract value is ${N(p.total)}.</p>` : ""}
+       ${p.invoices.length ? `<p class="proj-invs">Invoices: ${p.invoices.map(v => `<a href="#/invoices/${v.id}">${esc(v.number)}</a> <span class="muted">${esc(v.status)}</span>`).join(" · ")}</p>` : ""}
        <div class="add-row"><button class="btn sm" data-act="add-pay">Add payment</button>${!p.payments.length && PKG[p.package] ? `<button class="btn sm" data-act="std-pays">Add the usual three: deposit, hosting, balance</button>` : ""}</div>
       </section>
       <section class="card">
@@ -408,6 +576,11 @@
       } else if (el.dataset.task) {
         await api("/tasks/" + el.dataset.id, { method: "PATCH", body: { [el.dataset.task]: fieldVal(el) } });
         stamp(); if (el.dataset.task === "done") route();
+      } else if (el.dataset.inv) {
+        await api("/invoices/" + view.dataset.invoice, { method: "PATCH", body: { [el.dataset.inv]: el.value } });
+        stamp(); route();
+      } else if (el.dataset.line) {
+        await saveLines();
       } else if (el.dataset.c) {
         await api("/clients/" + view.dataset.client, { method: "PATCH", body: { [el.dataset.c]: fieldVal(el) } });
         stamp(); if (el.dataset.c === "name") route();
@@ -424,6 +597,13 @@
     if (f.dataset.form === "task") {
       e.preventDefault(); const title = f.title.value.trim(); if (!title) return;
       try { await api(`/projects/${view.dataset.project}/tasks`, { method: "POST", body: { title } }); await route(); $("[data-form=task] input")?.focus(); } catch (x) { toast(x.message); }
+    }
+    if (f.dataset.form === "biz") {
+      e.preventDefault(); const err = $(".err", f); err.hidden = true;
+      const btn = $("[type=submit]", f); btn.disabled = true;
+      try { await api("/settings/business", { method: "PUT", body: Object.fromEntries(new FormData(f)) }); toast("Saved"); route(); }
+      catch (x) { err.textContent = x.message; err.hidden = false; }
+      finally { btn.disabled = false; }
     }
     if (f.dataset.form === "password") {
       e.preventDefault(); const err = $(".err", f); err.hidden = true;
@@ -471,6 +651,19 @@
       }
       else if (a === "del-pay") { await api("/payments/" + id, { method: "DELETE" }); route(); }
       else if (a === "del-task") { await api("/tasks/" + id, { method: "DELETE" }); route(); }
+      else if (a === "new-invoice") await newInvoice(b.dataset.project || view.dataset.project);
+      else if (a === "print") window.print();
+      else if (a === "add-line") { $("#lines").insertAdjacentHTML("beforeend", lineRow({ description: "New item", qty: 1, unit: 0 })); await saveLines(); $$("#lines [data-line=description]").at(-1)?.select(); }
+      else if (a === "del-line") { b.closest(".line").remove(); await saveLines(); }
+      else if (a === "inv-status") {
+        b.disabled = true;
+        await api(`/invoices/${id}/status`, { method: "POST", body: { status: b.dataset.to } });
+        toast({ sent: "Marked as sent. The invoice is now locked.", paid: "Marked as paid. Its payments are marked received." }[b.dataset.to] || "Updated"); route();
+      }
+      else if (a === "inv-void") confirmDialog(`Void ${b.dataset.name}?`, "The invoice stays on record as void and can't be paid or changed. Draft a new one if you need to bill again.", "Void invoice",
+          async () => { await api(`/invoices/${id}/status`, { method: "POST", body: { status: "void" } }); toast("Invoice voided"); route(); });
+      else if (a === "del-invoice") confirmDialog(`Delete draft ${b.dataset.name}?`, "The draft and its lines will be gone.", "Delete draft",
+          async () => { await api("/invoices/" + id, { method: "DELETE" }); toast("Draft deleted"); location.hash = "#/invoices/draft"; });
       else if (a === "end-others") { await api("/sessions/end-others", { method: "POST", body: {} }); toast("Other devices are signed out"); }
     } catch (x) { toast(x.message); b.disabled = false; }
   });

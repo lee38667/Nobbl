@@ -76,6 +76,35 @@ CREATE TABLE IF NOT EXISTS activity (
   user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   text TEXT NOT NULL, link TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS invoices (
+  id INTEGER PRIMARY KEY,
+  number TEXT NOT NULL UNIQUE,            -- NBL-INV-2026-001
+  project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'draft',   -- draft, sent, paid, void
+  issued_on TEXT NOT NULL DEFAULT '', due_on TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  bill_to TEXT NOT NULL DEFAULT '{}',     -- client details, frozen when the invoice is sent
+  issuer TEXT NOT NULL DEFAULT '',        -- business and bank details, frozen when the invoice is sent
+  sent_at TEXT, paid_at TEXT,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS invoice_lines (
+  id INTEGER PRIMARY KEY,
+  invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+  description TEXT NOT NULL, qty REAL NOT NULL DEFAULT 1, unit_cents INTEGER NOT NULL DEFAULT 0,
+  payment_id INTEGER REFERENCES payments(id) ON DELETE SET NULL,
+  position INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_invoices_project ON invoices(project_id);
+CREATE INDEX IF NOT EXISTS ix_lines_invoice ON invoice_lines(invoice_id);
 CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS ix_projects_client ON projects(client_id);
 CREATE INDEX IF NOT EXISTS ix_payments_project ON payments(project_id);

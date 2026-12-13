@@ -158,8 +158,12 @@ function projectDetail(id) {
   if (!p) throw new HttpError(404, "That project no longer exists.");
   return {
     ...projectRow(p), description: p.description, notes: p.notes,
-    payments: all("SELECT * FROM payments WHERE project_id = ? ORDER BY position, id", id).map(paymentRow),
+    payments: all(`SELECT x.*, (SELECT i.number || '|' || i.id FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+                    WHERE l.payment_id = x.id AND i.status != 'void' LIMIT 1) AS inv
+                   FROM payments x WHERE x.project_id = ? ORDER BY x.position, x.id`, id)
+      .map(x => ({ ...paymentRow(x), invoice: x.inv ? { number: x.inv.split("|")[0], id: +x.inv.split("|")[1] } : null })),
     tasks: all("SELECT * FROM tasks WHERE project_id = ? ORDER BY position, id", id).map(taskRow),
+    invoices: all("SELECT id, number, status, due_on AS dueOn FROM invoices WHERE project_id = ? ORDER BY id DESC", id),
     lead: one("SELECT id, created_at FROM leads WHERE project_id = ?", id) || null
   };
 }
@@ -420,14 +424,194 @@ route("GET", "/api/overview", (req, res) => {
   const leads = all("SELECT * FROM leads ORDER BY created_at DESC LIMIT 50").map(leadRow);
   const renewals = all(`SELECT p.id, p.name, p.renews_on AS renewsOn, c.name AS client FROM projects p JOIN clients c ON c.id = p.client_id
                         WHERE p.renews_on != '' AND p.renews_on <= date('now', '+60 days') AND p.status != 'Closed' ORDER BY p.renews_on`);
+  const invoicesOpen = all("SELECT * FROM invoices WHERE status = 'sent' ORDER BY due_on").map(i => invoiceOut(i, false));
   const activity = all(`SELECT a.at, a.text, a.link, u.name AS who FROM activity a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 8`);
   const cs = v => Math.round(v * 100);
   const contracted = open.reduce((s, p) => s + cs(p.total), 0), received = open.reduce((s, p) => s + cs(p.received), 0);
   json(res, 200, {
-    projects: open, due, leads, renewals, activity,
+    projects: open, due, leads, renewals, activity, invoicesOpen,
     totals: { contracted: contracted / 100, received: received / 100, outstanding: (contracted - received) / 100,
       newLeads: leads.filter(l => l.status === "new").length, active: open.filter(p => p.status === "In progress").length }
   });
+});
+
+// ---------- business and banking settings ----------
+const BUSINESS_FIELDS = {
+  businessName: [120, "Nobbl"], address: [300, "Windhoek, Namibia"], phone: [40, "+264 81 317 3577"],
+  email: [200, "lee38667@gmail.com"], website: [200, ""], regNumber: [60, ""],
+  bankName: [80, ""], accountHolder: [120, ""], accountNumber: [30, ""], branchCode: [12, ""],
+  accountType: [40, ""], swift: [11, ""], paymentTerms: [3, "7"],
+  footerNote: [400, "Nobbl is not VAT-registered, so no VAT is charged."]
+};
+const BANK_REQUIRED = ["bankName", "accountHolder", "accountNumber", "branchCode"];
+function business() {
+  const rows = all("SELECT key, value FROM settings WHERE key LIKE 'biz.%'");
+  const out = {};
+  for (const [k, [, def]] of Object.entries(BUSINESS_FIELDS)) out[k] = rows.find(r => r.key === "biz." + k)?.value ?? def;
+  return out;
+}
+const bankComplete = b => BANK_REQUIRED.every(k => String(b[k] || "").trim());
+
+route("GET", "/api/settings/business", (req, res) => {
+  const last = one(`SELECT s.updated_at AS at, u.name AS who FROM settings s LEFT JOIN users u ON u.id = s.updated_by
+                    WHERE s.key IN (${BANK_REQUIRED.map(() => "?").join(",")}, 'biz.swift', 'biz.accountType') ORDER BY s.updated_at DESC LIMIT 1`,
+    ...BANK_REQUIRED.map(k => "biz." + k));
+  json(res, 200, { business: business(), bankComplete: bankComplete(business()), bankChanged: last || null });
+});
+route("PUT", "/api/settings/business", async (req, res, u) => {
+  const b = await readJson(req, 16 * 1024), cur = business(), next = {};
+  for (const [k, [max]] of Object.entries(BUSINESS_FIELDS)) next[k] = b[k] !== undefined ? str(b[k], max, { field: k }) : cur[k];
+  next.accountNumber = next.accountNumber.replace(/\s+/g, " ");
+  if (next.accountNumber && !/^[\d -]{4,30}$/.test(next.accountNumber)) throw bad("The account number should be digits only.");
+  if (next.branchCode && !/^\d{3,10}$/.test(next.branchCode)) throw bad("The branch code should be 3 to 10 digits.");
+  next.swift = next.swift.toUpperCase();
+  if (next.swift && !/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(next.swift)) throw bad("A SWIFT code is 8 or 11 letters and digits.");
+  if (!/^\d{1,3}$/.test(next.paymentTerms) || +next.paymentTerms > 120) throw bad("Payment terms must be 0 to 120 days.");
+  if (!emailOk(next.email)) throw bad("That email address doesn't look right.");
+  const changed = Object.keys(next).filter(k => next[k] !== cur[k]);
+  tx(() => {
+    for (const k of changed) run(`INSERT INTO settings (key, value, updated_by) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now'), updated_by = excluded.updated_by`, "biz." + k, next[k], u.id);
+  });
+  // a change of bank account is the classic invoice fraud: always leave a trace of who did it
+  const bankKeys = changed.filter(k => [...BANK_REQUIRED, "swift", "accountType"].includes(k));
+  if (bankKeys.length) log(u.id, `${u.name} changed the banking details on invoices`, "#/settings");
+  else if (changed.length) log(u.id, `${u.name} updated the business details on invoices`, "#/settings");
+  json(res, 200, { business: business(), bankComplete: bankComplete(business()) });
+});
+
+// ---------- invoices ----------
+const INVOICE_STATES = ["draft", "sent", "paid", "void"];
+const today = () => new Date().toISOString().slice(0, 10);
+const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+function clientCard(clientId) {
+  const c = clientId && one("SELECT name, contact, email, phone, town FROM clients WHERE id = ?", clientId);
+  return c ? { name: c.name, contact: c.contact, email: c.email, phone: c.phone, town: c.town } : { name: "", contact: "", email: "", phone: "", town: "" };
+}
+function invoiceOut(inv, withLines = true) {
+  const lines = all("SELECT * FROM invoice_lines WHERE invoice_id = ? ORDER BY position, id", inv.id);
+  const totalCents = lines.reduce((s, l) => s + Math.round(l.qty * l.unit_cents), 0);
+  const frozen = inv.status !== "draft";
+  const p = inv.project_id && one("SELECT name FROM projects WHERE id = ?", inv.project_id);
+  const issuer = frozen && inv.issuer ? JSON.parse(inv.issuer) : business();
+  return {
+    id: inv.id, number: inv.number, status: inv.status,
+    overdue: inv.status === "sent" && inv.due_on && inv.due_on < today(),
+    projectId: inv.project_id, project: p ? p.name : "", clientId: inv.client_id,
+    billTo: frozen ? JSON.parse(inv.bill_to || "{}") : clientCard(inv.client_id),
+    issuedOn: inv.issued_on, dueOn: inv.due_on, notes: inv.notes, total: money(totalCents),
+    sentAt: inv.sent_at, paidAt: inv.paid_at, createdAt: inv.created_at, updatedAt: inv.updated_at,
+    ...(withLines ? {
+      lines: lines.map(l => ({ id: l.id, description: l.description, qty: l.qty, unit: money(l.unit_cents), amount: money(Math.round(l.qty * l.unit_cents)), paymentId: l.payment_id })),
+      issuer, bankComplete: bankComplete(issuer)
+    } : {})
+  };
+}
+const getInvoice = id => { const i = one("SELECT * FROM invoices WHERE id = ?", id); if (!i) throw new HttpError(404, "That invoice no longer exists."); return i; };
+// payments already on an invoice that is not void cannot be billed twice
+const billedPayment = (paymentId, exceptInvoice = 0) => one(`SELECT i.number FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+  WHERE l.payment_id = ? AND i.status != 'void' AND i.id != ?`, paymentId, exceptInvoice);
+
+function nextNumber() {
+  const prefix = `NBL-INV-${today().slice(0, 4)}-`;
+  const last = one("SELECT number FROM invoices WHERE number LIKE ? ORDER BY number DESC LIMIT 1", prefix + "%");
+  return prefix + String((last ? +last.number.slice(prefix.length) : 0) + 1).padStart(3, "0");
+}
+
+route("GET", "/api/invoices", (req, res) => json(res, 200, {
+  invoices: all("SELECT * FROM invoices ORDER BY created_at DESC, id DESC").map(i => invoiceOut(i, false))
+    .map(i => ({ ...i, client: i.billTo.name }))
+}));
+route("GET", "/api/invoices/:id", (req, res, u, { id }) => json(res, 200, { invoice: invoiceOut(getInvoice(id)) }));
+
+route("POST", "/api/invoices", async (req, res, u) => {
+  const b = await readJson(req);
+  const p = one("SELECT * FROM projects WHERE id = ?", +b.projectId);
+  if (!p) throw bad("Choose the project this invoice is for.");
+  const ids = (Array.isArray(b.paymentIds) ? b.paymentIds : []).map(Number).slice(0, 50);
+  const pays = ids.map(pid => {
+    const x = one("SELECT * FROM payments WHERE id = ? AND project_id = ?", pid, p.id);
+    if (!x) throw bad("One of those payments isn't on this project.");
+    if (x.received_at) throw bad(`"${x.label}" is already marked as received.`);
+    const dup = billedPayment(pid); if (dup) throw new HttpError(409, `"${x.label}" is already on invoice ${dup.number}.`);
+    return x;
+  });
+  const terms = +business().paymentTerms || 0;
+  const id = tx(() => {
+    const iid = Number(run(`INSERT INTO invoices (number, project_id, client_id, issued_on, due_on, created_by) VALUES (?, ?, ?, ?, ?, ?)`,
+      nextNumber(), p.id, p.client_id, today(), addDays(today(), terms), u.id).lastInsertRowid);
+    if (pays.length) pays.forEach((x, i) => run("INSERT INTO invoice_lines (invoice_id, description, qty, unit_cents, payment_id, position) VALUES (?, ?, 1, ?, ?, ?)",
+      iid, `${p.name}: ${x.label}`, x.amount_cents, x.id, i));
+    else run("INSERT INTO invoice_lines (invoice_id, description, qty, unit_cents, position) VALUES (?, ?, 1, 0, 0)", iid, p.name);
+    return iid;
+  });
+  log(u.id, `${u.name} drafted invoice ${getInvoice(id).number} for ${p.name}`, `#/invoices/${id}`);
+  json(res, 201, { id });
+});
+
+route("PATCH", "/api/invoices/:id", async (req, res, u, { id }) => {
+  const inv = getInvoice(id); const b = await readJson(req);
+  if (inv.status !== "draft") {
+    if (Object.keys(b).some(k => k !== "notes")) throw new HttpError(409, "A sent invoice can't be changed. Void it and draft a new one.");
+  }
+  const issued = b.issuedOn !== undefined ? date(b.issuedOn, "Invoice date") : inv.issued_on;
+  const due = b.dueOn !== undefined ? date(b.dueOn, "Due date") : inv.due_on;
+  if (issued && due && due < issued) throw bad("The due date is before the invoice date.");
+  tx(() => {
+    run("UPDATE invoices SET issued_on = ?, due_on = ?, notes = ?, updated_at = datetime('now') WHERE id = ?",
+      issued, due, b.notes !== undefined ? str(b.notes, 2000, { field: "Notes" }) : inv.notes, id);
+    if (Array.isArray(b.lines)) {
+      if (b.lines.length > 50) throw bad("An invoice holds 50 lines at most.");
+      run("DELETE FROM invoice_lines WHERE invoice_id = ?", id);
+      b.lines.forEach((l, i) => {
+        const qty = Number(l.qty ?? 1);
+        if (!Number.isFinite(qty) || qty <= 0 || qty > 10000) throw bad("Quantity must be more than 0.");
+        let pid = l.paymentId ? +l.paymentId : null;
+        if (pid && (!one("SELECT id FROM payments WHERE id = ? AND project_id = ?", pid, inv.project_id) || billedPayment(pid, id))) pid = null;
+        run("INSERT INTO invoice_lines (invoice_id, description, qty, unit_cents, payment_id, position) VALUES (?, ?, ?, ?, ?, ?)",
+          id, str(l.description, 300, { required: true, field: "Each line's description" }), qty, cents(l.unit ?? 0, "Each line's price"), pid, i);
+      });
+    }
+  });
+  json(res, 200, { invoice: invoiceOut(getInvoice(id)) });
+});
+
+route("POST", "/api/invoices/:id/status", async (req, res, u, { id }) => {
+  const inv = getInvoice(id); const b = await readJson(req);
+  const to = oneOf(b.status, INVOICE_STATES, "Status"), from = inv.status;
+  const ok = { draft: ["sent", "void"], sent: ["paid", "void"], paid: ["sent"], void: [] }[from];
+  if (!ok.includes(to)) throw new HttpError(409, `An invoice that is ${from} can't be marked ${to}.`);
+  tx(() => {
+    if (to === "sent" && from === "draft") {
+      const cur = invoiceOut(inv);
+      if (!cur.lines.length || cur.total <= 0) throw bad("Add at least one line with an amount before sending.");
+      if (!bankComplete(business())) throw bad("Add the bank name, account holder, account number and branch code in Business and banking first.");
+      if (!cur.billTo.name) throw bad("This invoice has no client to bill.");
+      const issued = inv.issued_on || today();
+      run(`UPDATE invoices SET status = 'sent', issued_on = ?, due_on = ?, bill_to = ?, issuer = ?, sent_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`,
+        issued, inv.due_on || addDays(issued, +business().paymentTerms || 0), JSON.stringify(cur.billTo), JSON.stringify(business()), id);
+    } else if (to === "paid") {
+      run("UPDATE invoices SET status = 'paid', paid_at = datetime('now'), updated_at = datetime('now') WHERE id = ?", id);
+      run(`UPDATE payments SET received_at = COALESCE(received_at, datetime('now'))
+           WHERE id IN (SELECT payment_id FROM invoice_lines WHERE invoice_id = ? AND payment_id IS NOT NULL)`, id);
+    } else if (to === "sent" && from === "paid") {
+      run("UPDATE invoices SET status = 'sent', paid_at = NULL, updated_at = datetime('now') WHERE id = ?", id);
+      run("UPDATE payments SET received_at = NULL WHERE id IN (SELECT payment_id FROM invoice_lines WHERE invoice_id = ? AND payment_id IS NOT NULL)", id);
+    } else if (to === "void") {
+      run("UPDATE invoices SET status = 'void', updated_at = datetime('now') WHERE id = ?", id);
+    }
+    if (inv.project_id) touch(inv.project_id);
+  });
+  const words = { sent: from === "paid" ? "marked as not paid" : "sent", paid: "marked as paid", void: "voided" }[to];
+  log(u.id, `${u.name} ${words} invoice ${inv.number}`, `#/invoices/${id}`);
+  json(res, 200, { invoice: invoiceOut(getInvoice(id)) });
+});
+
+route("DELETE", "/api/invoices/:id", (req, res, u, { id }) => {
+  const inv = getInvoice(id);
+  if (inv.status !== "draft") throw new HttpError(409, "Only drafts can be deleted. Void a sent invoice instead, so the number stays accounted for.");
+  run("DELETE FROM invoices WHERE id = ?", id); log(u.id, `${u.name} deleted the draft invoice ${inv.number}`);
+  json(res, 200, { ok: true });
 });
 
 // ---------- the server ----------
