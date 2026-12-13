@@ -131,9 +131,23 @@
       <tbody>${i.lines.map(l => `<tr><td>${esc(l.description)}</td><td class="r num">${+l.qty}</td><td class="r num">${N(l.unit)}</td><td class="r num">${N(l.amount)}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No lines yet.</td></tr>`}</tbody>
       <tfoot><tr><td colspan="3">Total due</td><td class="r num">${N(i.total)}</td></tr></tfoot></table>
      ${b.footerNote ? `<p class="doc-note">${esc(b.footerNote)}</p>` : ""}
-     <section class="doc-pay"><h3>How to pay</h3>
-      ${i.bankComplete ? `<p>Pay by EFT${i.dueOn ? ` by ${dayFmt(i.dueOn)}` : ""}. Use <b>${esc(i.number)}</b> as the payment reference so we can match it.</p>${bankBlock(b, i.number)}`
-        : `<p class="warn">Banking details are missing. Add them in <a href="#/settings">Business and banking</a> before sending this invoice.</p>`}
+     <section class="doc-pay" aria-label="Payment details">
+      <h3>Pay by EFT</h3>
+      <dl class="pay-key">
+       <div><dt>Amount</dt><dd class="num">${N(i.total)}</dd></div>
+       <div><dt>Pay by</dt><dd>${dayFmt(i.dueOn)}</dd></div>
+       <div><dt>Reference</dt><dd>${esc(i.number)}</dd></div>
+      </dl>
+      ${i.bankComplete ? `<dl class="pay-bank">
+       <div><dt>Account holder</dt><dd>${esc(b.accountHolder)}</dd></div>
+       <div><dt>Bank</dt><dd>${esc(b.bankName)}</dd></div>
+       <div><dt>Account number</dt><dd class="num">${esc(b.accountNumber)}</dd></div>
+       <div><dt>Branch code</dt><dd class="num">${esc(b.branchCode)}</dd></div>
+       ${b.accountType ? `<div><dt>Account type</dt><dd>${esc(b.accountType)}</dd></div>` : ""}
+       ${b.swift ? `<div><dt>SWIFT</dt><dd>${esc(b.swift)}</dd></div>` : ""}
+      </dl>
+      <p class="pay-hint">Use the reference exactly as shown, so your payment is matched to this invoice.</p>`
+        : `<p class="warn no-print">Banking details are missing. Add them in <a href="#/settings">Business and banking</a> before sending this invoice.</p>`}
      </section>
      ${i.notes ? `<p class="doc-notes">${esc(i.notes).replace(/\n/g, "<br>")}</p>` : ""}
      <footer class="doc-f">Thank you for your business. Noble by principle. Secure by design.</footer>

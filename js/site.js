@@ -167,7 +167,7 @@
   const STAGES = [
     ["First, a fixed quote.", "Tell us what the site must do. You get a written quote with the package, the domain and the hosting itemised, valid for thirty days.", "Quoted", "Quote"],
     ["Then, half to begin.", "A 50% deposit and the first year of domain and hosting start the work. You send your logo, photos and text; the schedule is confirmed in writing.", "In progress", "Deposit"],
-    ["We build in the open.", "You review a design preview first, then watch each page go up. Every deliverable is ticked off where you can see it.", "In progress", "Build"],
+    ["Then we build, page by page.", "You review a design preview first, then watch each page go up. Every deliverable is ticked off where you can see it.", "In progress", "Build"],
     ["You sign off, it goes live.", "The balance is paid on sign-off and the site goes live with SSL, backups and a training session for your team.", "Delivered", "Go live"]
   ];
   const range = $("#stage"), title = $(".stage-title"), body = $(".stage-body"), status = $(".tr-status");

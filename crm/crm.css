@@ -278,8 +278,15 @@ dialog .foot-act{margin-top:4px;justify-content:flex-end}
 .doc-lines .r{text-align:right;padding-left:16px;white-space:nowrap}
 .doc-lines tfoot td{border-bottom:0;padding-top:14px;font-size:18px;font-weight:600}
 .doc-note,.doc-notes{color:var(--muted)}
-.doc-pay{background:#F7F4ED;border-radius:8px;padding:18px 20px;border-left:4px solid var(--accent)}
-.doc-pay h3{color:#11100F;font-size:14px;font-weight:600}
+/* payment block: set in the invoice's own grid, ruled like the line table, ink only */
+.doc-pay{border-top:1.5px solid #11100F;padding-top:12px;display:grid;gap:16px}
+.doc-pay h3{color:#11100F;font-size:14px;font-weight:600;margin:0}
+.pay-key{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+.pay-key dt,.pay-bank dt{font-size:12px;color:var(--muted)}
+.pay-key dd{font-size:18px;line-height:24px;font-weight:600;letter-spacing:-.01em;margin-top:2px}
+.pay-bank{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px 16px;padding-top:14px;border-top:1px solid var(--rule)}
+.pay-bank dd{font-weight:500;margin-top:2px;overflow-wrap:anywhere}
+.pay-hint{font-size:12px;color:var(--muted)}
 .bank{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 24px;margin-top:12px}
 .bank dt{font-size:12px;color:var(--muted)}
 .bank dd{font-weight:500;font-variant-numeric:tabular-nums}
@@ -295,6 +302,7 @@ fieldset.pick legend{font-weight:500;font-size:13px;margin-bottom:6px}
 @media (max-width:1180px){.inv-wrap.editing{grid-template-columns:1fr}}
 @media (max-width:640px){
  .doc{padding:24px 18px}
+ .pay-key,.pay-bank{grid-template-columns:1fr 1fr}
  .doc-parties{grid-template-columns:1fr}
  .bank{grid-template-columns:1fr}
  .doc-frame{padding:0;background:none}
@@ -308,7 +316,6 @@ fieldset.pick legend{font-weight:500;font-size:13px;margin-bottom:6px}
  .inv-wrap,.inv-wrap.editing{display:block}
  .doc-frame{padding:0;background:none;display:block}
  .doc{border:0;padding:0;width:auto;font-size:12.5px}
- .doc-pay{-webkit-print-color-adjust:exact;print-color-adjust:exact}
  a{text-decoration:none;color:inherit}
 }
 
